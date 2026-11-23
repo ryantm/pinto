@@ -1,0 +1,20 @@
+2025-01-01 open Assets:Checking USD
+2025-01-01 open Assets:Savings USD
+2025-01-01 open Assets:Travel EUR
+2025-01-01 open Assets:PettyCash USD
+2025-01-01 open Assets:StoreCredit USD
+2025-01-01 open Assets:Investments ORB "FIFO"
+2025-01-01 open Liabilities:Card USD
+2025-01-01 open Equity:Opening USD
+2025-01-01 open Income:Projects USD
+2025-01-01 open Income:Investments USD
+2025-01-01 open Expenses:Materials USD
+2025-01-01 open Expenses:Workspace USD
+2025-01-01 open Expenses:Travel EUR
+2025-01-01 open Expenses:Studio-Supplies USD
+2025-01-01 open Expenses:Postage USD
+2025-01-01 commodity ORB
+  name: "Imaginary orbital fund"
+2025-01-01 price EUR 1.10 USD
+2025-01-01 pad Assets:Checking Equity:Opening
+2025-01-02 balance Assets:Checking 4800.00 USD

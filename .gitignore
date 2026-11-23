@@ -1,0 +1,8 @@
+/target/
+/.pinto/
+/.env
+/.env.*
+*.picklecache
+*.log
+/private/
+/local/

@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Pinto agent request",
+  "schema_version": 1,
+  "protocol": "One JSON request and response per line on stdin/stdout; read-only",
+  "decimal_encoding": "base-10 strings",
+  "type": "object",
+  "required": ["id", "method"],
+  "additionalProperties": false,
+  "properties": {
+    "id": {},
+    "method": {"enum": ["capabilities", "summary", "snapshot", "entries", "balances", "reports", "accounts", "diagnostics", "validate"]},
+    "params": {"type": "object"}
+  },
+  "allOf": [
+    {"if": {"properties": {"method": {"const": "entries"}}}, "then": {"properties": {"params": {"$ref": "#/$defs/filter"}}}},
+    {"if": {"properties": {"method": {"const": "reports"}}}, "then": {"properties": {"params": {"$ref": "#/$defs/report"}}}},
+    {"if": {"properties": {"method": {"const": "balances"}}}, "then": {"properties": {"params": {"type": "object", "additionalProperties": false, "properties": {"account": {"type": "string"}}}}}},
+    {"if": {"properties": {"method": {"const": "validate"}}}, "then": {"required": ["params"], "properties": {"params": {"type": "object", "additionalProperties": false, "required": ["text"], "properties": {"text": {"type": "string", "maxLength": 1048576}}}}}},
+    {"if": {"properties": {"method": {"enum": ["capabilities", "summary", "snapshot", "accounts", "diagnostics"]}}}, "then": {"properties": {"params": {"type": "object", "maxProperties": 0}}}}
+  ],
+  "$defs": {
+    "report": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "currency": {"type": "string", "description": "Defaults to the first operating currency, or the most common posting currency"},
+        "as_of": {"type": "string", "format": "date", "description": "Inclusive date, defaults to the server's current local date"},
+        "from": {"type": "string", "format": "date", "description": "Inclusive range start; defaults to the first day of the month 11 months before as_of; range must be shorter than 50 years"},
+        "interval": {"enum": ["month", "quarter"], "default": "month"},
+        "balance_only": {"type": "boolean", "default": false, "description": "Compute the as-of balance sheet and return an empty periods array"},
+        "basis": {"enum": ["market", "cost"], "default": "market"}
+      }
+    },
+    "filter": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "account": {"type": "string", "description": "Exact account or parent; includes descendants"},
+        "currency": {"type": "string"}, "tag": {"type": "string"}, "link": {"type": "string"},
+        "kind": {"enum": ["open", "close", "commodity", "transaction", "balance", "pad", "note", "document", "price", "event", "query", "custom"]},
+        "from": {"type": "string", "format": "date"}, "through": {"type": "string", "format": "date"},
+        "search": {"type": "string"}, "offset": {"type": "integer", "minimum": 0},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 100}
+      }
+    }
+  },
+  "features": {
+    "includes": "recursive local files and globs",
+    "plugins": "preserved; unsupported execution is an error",
+    "queries": "stored; Beancount SQL is not executed",
+    "mutations": false,
+    "reports": "Balance sheet, historical net worth, and monthly/quarterly income and loss; see reports.md for valuation rules",
+    "watch": "SSE /api/events; reloads additions, changes, deletions, and renames",
+    "compatibility": "See compatibility.md for supported behavior and remaining gaps"
+  }
+}

@@ -1,0 +1,37 @@
+pushtag #studio
+2025-01-03 * "Maple Workshop" "Identity design project" ^project-01
+  project: "Maple identity"
+  Assets:Checking 2400.00 USD
+  Income:Projects
+2025-01-04 * "Paper Lantern" "Materials for a new collection"
+  Expenses:Materials (42.50 + 18.75) USD
+  Liabilities:Card
+2025-01-06 * "Shared atelier" "January workspace"
+  Expenses:Workspace 625.00 USD
+  Assets:Checking
+2025-01-07 * "Move to reserve"
+  Assets:Savings 1500.00 USD
+  Assets:Checking
+2025-01-08 * "Acquire imaginary fund"
+  Assets:Investments 6 ORB {{192.00 USD}}
+    lot-note: "First invented purchase"
+  Assets:Checking
+2025-01-10 * "Travel currency"
+  Assets:Travel 120.00 EUR @@ 132.00 USD
+  Assets:Checking
+2025-01-11 * "Harbor café" "Sketchbook afternoon" #travel
+  Expenses:Travel 14.50 EUR
+  Assets:Travel
+2025-01-12 * "Copper Kite studio journal entry"
+  Liabilities:Card 61.25 USD
+  Assets:Checking
+2025-01-14 * "Sell two imaginary units"
+  Assets:Investments -2 ORB {} @ 37.00 USD
+  Assets:Checking 74.00 USD
+  Income:Investments
+2025-01-15 balance Assets:Checking 4763.75 USD
+2025-01-15 price ORB 37.00 USD
+2025-01-15 event "workspace" "Atelier North"
+2025-01-15 note Assets:Savings "Reserve for the next collection"
+2025-01-15 custom "budget" Expenses:Materials "monthly" 180.00 USD
+poptag #studio

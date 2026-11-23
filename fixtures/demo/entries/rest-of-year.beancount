@@ -1,0 +1,81 @@
+; Invented activity for demonstrating monthly and quarterly financial reports.
+2025-02-04 * "Cedar Press" "Illustration project"
+  Assets:Checking 2800.00 USD
+  Income:Projects
+2025-02-06 * "Shared atelier" "February workspace"
+  Expenses:Workspace 625.00 USD
+  Assets:Checking
+2025-02-14 * "Inks and paper"
+  Expenses:Materials 410.00 USD
+  Liabilities:Card
+2025-02-28 price ORB 39.50 USD
+2025-03-03 * "Willow Theater" "Spring program"
+  Assets:Checking 3100.00 USD
+  Income:Projects
+2025-03-06 * "March workspace"
+  Expenses:Workspace 625.00 USD
+  Assets:Checking
+2025-03-12 * "Printing supplies"
+  Expenses:Materials 145.00 USD
+  Liabilities:Card
+2025-03-31 price ORB 35.25 USD
+2025-04-03 * "Birch Gallery" "Exhibition lettering"
+  Assets:Checking 1900.00 USD
+  Income:Projects
+2025-04-06 * "April workspace"
+  Expenses:Workspace 625.00 USD
+  Assets:Checking
+2025-04-09 * "Equipment materials"
+  Expenses:Materials 980.00 USD
+  Liabilities:Card
+2025-04-30 price ORB 41.00 USD
+2025-05-06 * "May workspace"
+  Expenses:Workspace 625.00 USD
+  Assets:Checking
+2025-05-16 * "Repair materials"
+  Expenses:Materials 340.00 USD
+  Assets:Checking
+2025-05-31 price ORB 40.50 USD
+2025-06-03 * "Elm Books" "Summer book jackets"
+  Assets:Checking 4200.00 USD
+  Income:Projects
+2025-06-06 * "June workspace"
+  Expenses:Workspace 625.00 USD
+  Assets:Checking
+2025-06-22 * "Reserve transfer"
+  Assets:Savings 3000.00 USD
+  Assets:Checking
+2025-06-30 price ORB 43.00 USD
+2025-07-02 * "July workspace"
+  Expenses:Workspace 625.00 USD
+  Assets:Checking
+2025-07-08 * "Equipment replacement"
+  Expenses:Materials 1850.00 USD
+  Liabilities:Card
+2025-07-31 price ORB 39.00 USD
+2025-08-04 * "Juniper Editions" "Poster series"
+  Assets:Checking 1150.00 USD
+  Income:Projects
+2025-08-06 * "August workspace"
+  Expenses:Workspace 625.00 USD
+  Assets:Checking
+2025-08-31 price ORB 42.00 USD
+2025-09-05 * "Alder Market" "Autumn signs"
+  Assets:Checking 900.00 USD
+  Income:Projects
+2025-09-06 * "September workspace"
+  Expenses:Workspace 625.00 USD
+  Assets:Checking
+2025-09-08 * "Workshop cash tin"
+  Assets:PettyCash 40.00 USD
+  Assets:Checking
+2025-09-09 * "Prepaid paper credit"
+  Assets:StoreCredit 18.00 USD
+  Assets:Checking
+2025-09-10 * "Statement delivery"
+  Expenses:Studio-Supplies 4.50 USD
+  Assets:Checking
+2025-09-12 * "Mail sample swatches"
+  Expenses:Postage 2.40 USD
+  Assets:Checking
+2025-09-30 price ORB 45.00 USD

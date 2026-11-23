@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Pinto · Balance sheet</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/style.css"><script src="/statement.js" defer></script><script src="/app.js" defer></script></head>
+<body>
+<a class="skip-link" href="#main-content">Skip to ledger content</a>
+<div class="bound-book">
+
+<nav class="navigation" aria-label="Ledger views">
+  <button data-view="balance-sheet" class="tab active" aria-pressed="true">Balance sheet</button>
+  <button data-view="net-worth" class="tab" aria-pressed="false">Net worth</button>
+  <button data-view="income" class="tab" aria-pressed="false">Profit &amp; loss</button>
+  <button data-view="journal" class="tab" aria-pressed="false">Journal</button>
+  <button data-view="diagnostics" class="tab" aria-pressed="false">Issues <span id="issue-count" hidden></span></button>
+  <button data-view="documents" class="tab" aria-pressed="false">Documents</button>
+</nav>
+<main id="main-content" tabindex="-1">
+  <header class="page-imprint"><a class="brand" href="#balance-sheet" aria-label="Pinto — balance sheet"><img class="bean" src="/favicon.svg" alt="" width="26" height="29">pinto</a></header>
+  <div class="page-heading"><div><h1 id="page-title">Balance sheet</h1><p id="page-description">What you own, what you owe, and the difference.</p></div></div>
+  <div id="load-error" class="banner" role="alert" hidden></div>
+  <div id="invalid-banner" class="banner" role="alert" hidden>Your ledger needs attention. Financial reports are unavailable until errors are resolved. <button id="show-issues">Open issues</button></div>
+  <details id="view-options" class="view-settings"><summary>Adjust view</summary>
+  <form id="report-controls" class="toolbar">
+    <label>As of<input id="as-of" type="date" required></label>
+    <label>Currency<select id="currency"><option value="">Ledger default</option></select></label>
+    <label id="basis-control">Valuation<select id="basis"><option value="market">Market value</option><option value="cost">At cost</option></select></label>
+    <label class="history-control" hidden>History<select id="range"><option value="12">Last 12 months</option><option value="36">Last 3 years</option><option value="all">All time</option><option value="custom">Custom range</option></select></label>
+    <label class="history-control" hidden>From<input id="from" type="date" required></label>
+    <div id="interval-control" class="segmented history-control" role="group" aria-label="Report interval" hidden><button type="button" data-interval="month" class="selected" aria-pressed="true">Monthly</button><button type="button" data-interval="quarter" aria-pressed="false">Quarterly</button></div>
+    <label id="group-control" class="check-label"><input id="group-small" type="checkbox" checked>Group small items</label>
+  </form>
+  </details>
+  <p id="valuation-note" class="report-note" hidden></p>
+  <section id="balance-sheet" class="view" aria-label="Balance sheet">
+    <article class="statement" aria-labelledby="balance-document-title">
+      <div class="statement-heading"><div><p class="document-entity"></p><h2 id="balance-document-title">Balance sheet</h2><p id="balance-equation" class="document-date"></p></div><div class="document-number">01<span>Financial position</span></div></div>
+      <div class="statement-meta"><span id="balance-basis"></span><strong id="balance-units" class="units-label"></strong></div>
+      <section class="statement-section"><h3>Assets</h3><div id="asset-rows"></div><div class="statement-total"><span>Total assets</span><strong id="assets-total" class="amount">—</strong></div></section>
+      <section class="statement-section"><h3>Liabilities</h3><div id="liability-rows"></div><div class="statement-total"><span>Total liabilities</span><strong id="liabilities-total" class="amount">—</strong></div></section>
+      <div class="statement-result"><div><strong>Net worth</strong><span>Assets less liabilities</span></div><strong id="net-worth-value" class="amount">—</strong></div>
+      <p id="balance-footnote" class="statement-footnote"></p>
+    </article>
+  </section>
+  <section id="net-worth" class="view" hidden aria-label="Net worth history">
+    <section class="panel chart-panel"><div class="panel-heading"><div><h2>Net worth over time</h2><p id="history-units" class="muted">Valued at each period end</p></div><strong id="history-current" class="section-total"></strong></div><div id="worth-chart" class="chart"></div><output id="worth-selection" class="chart-selection" aria-live="polite"></output></section>
+    <section class="panel table-panel" tabindex="0" aria-label="Net worth by period"><table><caption>Net worth by period</caption><thead><tr><th>Period ending</th><th>Assets</th><th>Liabilities</th><th>Net worth</th></tr></thead><tbody id="worth-periods"></tbody></table></section>
+  </section>
+  <section id="income" class="view" hidden aria-label="Profit and loss">
+    <article class="statement comparison-statement" aria-labelledby="income-document-title">
+      <div class="statement-heading"><div><p class="document-entity"></p><h2 id="income-document-title">Profit &amp; loss</h2><p id="breakdown-title" class="document-date"></p></div><div class="document-number">02<span>Operating result</span></div></div>
+      <div class="statement-meta"><span id="income-period-count"></span><strong id="income-units" class="units-label"></strong></div>
+      <div id="pnl-scroll" class="comparison-scroll" role="region" tabindex="0" aria-label="Profit and loss comparison. Scroll horizontally to compare periods.">
+        <table id="pnl-table" class="comparison-table"><caption class="sr-only">Profit and loss by period</caption><thead><tr id="pnl-periods"></tr></thead><tbody id="pnl-body"></tbody></table>
+      </div>
+      <p class="comparison-hint">Scroll to compare periods · Select an amount to open that account’s journal for the period.</p>
+      <p id="income-footnote" class="statement-footnote"></p>
+    </article>
+    <details id="income-trends" class="trend-details"><summary><span>Income &amp; expense trend</span><span class="trend-hint">Explore periods in the chart</span></summary>
+    <section class="panel chart-panel"><div class="panel-heading"><div><h2 id="income-chart-title">Monthly income &amp; loss</h2><p class="muted">Income − expenses · transfers and price changes excluded</p></div><div class="legend"><span class="income-key">Income</span><span class="expense-key">Expenses</span></div></div><div id="income-chart" class="chart"></div><output id="income-selection" class="chart-selection" aria-live="polite"></output></section>
+    </details>
+  </section>
+  <section id="journal" class="view journal-page" hidden aria-label="Journal">
+    <div class="journal-heading"><div><p class="document-entity">Book of original entry</p><h2>General journal</h2></div><span class="folio-mark">J / 01</span></div>
+    <details id="journal-options" class="view-settings journal-settings"><summary><span>Filter entries</span><span id="journal-filter-summary" class="filter-description">All transactions</span></summary>
+    <form id="filters" class="toolbar"><label class="search">Search<input id="search" placeholder="Payee, narration, or account…" autocomplete="off"></label><label>Account<select id="account"><option value="">All accounts</option></select></label><label>Type<select id="kind"><option value="transaction">Transactions</option><option value="">All entries</option><option value="balance">Balance assertions</option><option value="price">Prices</option><option value="open">Account openings</option><option value="document">Documents</option><option value="note">Notes</option><option value="custom">Custom entries</option></select></label><label>From<input id="journal-from" type="date"></label><label>Through<input id="journal-through" type="date"></label></form>
+    </details>
+    <p class="journal-note">Debits and credits show posting units in full, by currency. Cost and price details are recorded with each entry.</p>
+    <div class="journal-scroll" role="region" tabindex="0" aria-label="General journal. Scroll horizontally to see debit and credit columns."><table class="journal-table"><caption class="sr-only">Double-entry journal with date, particulars, debits, and credits</caption><colgroup><col class="journal-date-col"><col><col class="journal-amount-col"><col class="journal-amount-col"></colgroup><thead><tr><th scope="col">Date</th><th scope="col">Particulars / Account</th><th scope="col">Debit</th><th scope="col">Credit</th></tr></thead><tbody id="entry-list"></tbody></table></div><div class="pagination"><span id="page-info" class="muted" role="status"></span><div><button id="previous" type="button">← Previous</button><button id="next" type="button">Next →</button></div></div>
+  </section>
+  <section id="diagnostics" class="view panel" hidden aria-label="Ledger issues"><p class="view-note" id="diagnostics-note"></p><div id="diagnostic-list"></div></section>
+  <section id="documents" class="view document-upload" hidden aria-label="Upload documents">
+    <div class="upload-heading"><p class="document-entity">Document inbox</p><h2>A place for your paperwork.</h2><p>Capture a receipt or choose a document. Keep it ready for your ledger.</p></div>
+    <div class="upload-card">
+      <div class="upload-destination"><span class="destination-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H5v18h14V8zM14 3v5h5M8 12h8M8 16h6"/></svg></span><div><span class="upload-eyebrow">Saving to</span><p id="upload-destination" role="status">Loading upload destination…</p></div></div>
+      <form id="upload-form" hidden>
+        <fieldset class="upload-sources"><legend>Add a document</legend><div class="upload-source-grid">
+          <button id="upload-camera-button" type="button" class="upload-source"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5l1-2h6l1 2h4v15H4V5z"/><circle cx="12" cy="12" r="4"/></svg><span><strong>Take a photo</strong><small>Use your phone’s camera</small></span><span class="source-arrow" aria-hidden="true">↗</span></button>
+          <button id="upload-file-button" type="button" class="upload-source"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H5v18h14V8zM14 3v5h5M8 12h8M8 16h6"/></svg><span><strong>Choose a file</strong><small>PDFs, images &amp; other documents</small></span><span class="source-arrow" aria-hidden="true">↗</span></button>
+        </div></fieldset>
+        <input id="upload-camera" type="file" accept="image/*" capture="environment" hidden>
+        <input id="upload-file" type="file" hidden>
+        <div id="upload-selected" class="upload-selected" hidden><span class="selected-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H5v18h14V8zM14 3v5h5M8 12h8M8 16h6"/></svg></span><div><strong id="upload-selected-name"></strong><span id="upload-selected-size"></span></div><button id="upload-remove" type="button" aria-label="Remove selected document">Remove</button></div>
+        <div id="upload-details" class="upload-details" hidden><label for="upload-name">Save as</label><input id="upload-name" required maxlength="200" autocomplete="off" aria-describedby="upload-name-help"><p id="upload-name-help">Keep the file extension. Existing documents won’t be replaced.</p></div>
+        <div class="upload-actions"><p>One document at a time<span>Maximum 20 MiB per file</span></p><button id="upload-submit" class="upload-primary" type="submit" disabled>Upload document <span aria-hidden="true">↑</span></button></div>
+      </form>
+      <p id="upload-status" class="upload-status" role="status" aria-live="polite" hidden></p>
+    </div>
+    <p class="upload-footnote">Documents are saved to your inbox. You can link them to ledger entries later.</p>
+  </section>
+  <footer><span id="ledger-title">Your ledger</span><span id="updated">Waiting for your ledger</span><a href="/api/capabilities">Agent API</a><div id="connection" role="status"><span class="dot"></span><span id="connection-text">Connecting</span></div></footer>
+</main>
+
+</div>
+</body></html>

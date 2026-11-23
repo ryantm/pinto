@@ -1,0 +1,5 @@
+; Entirely invented public demonstration data.
+option "title" "Juniper Studio"
+option "operating_currency" "USD"
+include "accounts.beancount"
+include "entries/**/*.beancount"
