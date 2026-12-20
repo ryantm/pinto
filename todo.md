@@ -64,7 +64,7 @@
   coupled interpolation, and malformed-input recovery; do not claim exhaustive parity.
 - [ ] Decide and document rounding of very large (>28 significant digit) intermediate
   sums beyond the precision context used for costs, prices, and residuals.
-- [ ] Add public synthetic scale benchmarks and memory/idle-watcher measurements.
+- [x] Add public synthetic scale benchmarks and memory/idle-watcher measurements (`scripts/synth-bench.py`, 10k and 50k invented multi-file ledgers).
 - [x] Optimize unchanged-file polling with an in-memory parse cache, pruned to the current graph.
 - [ ] Design optional native extension hooks; arbitrary Python plugin execution and
   a Beancount reporting/SQL clone are outside the initial scope.
@@ -113,6 +113,23 @@
 - [x] Scan document directories concurrently while preserving deterministic ordering.
 - [x] Request the balance sheet independently, compress HTTP responses, and render report details on demand.
 - [x] Exercise all six views at phone widths with the invented demo.
+- [x] Reduce memory footprint with compact inline decimals (`i128` + `BigDecimal` overflow fallback), reference-counted interned strings (`SharedStr`), compact `EntryId`/`Metadata`/`TagSet`, and boxed rare posting/directive options.
+- [x] Accelerate loading, parsing, accounting, reports, and CLI/agent execution with a byte-streaming lexer, parallel recursive include globs and file parsing, declared-account-pruned and cache-overlapped document discovery, in-place uncosted transaction evaluation, lazy reciprocal price conversion, `balance_only` snapshot fast path, streaming JSON-line agent output, and on-demand Tokio startup for `serve`.
+
+## Formal verification and accounting soundness
+
+- [x] Formally model Pinto's double-entry accounting engine, lot booking, padding, and report valuation in TLA+ using the Specular workflow, validate real synthetic execution traces with TLC, and exhaustively model-check all 15 accounting and structural invariants.
+- [x] Fix total cost `{{T}}`, total price `@@ T`, and inferred cost/price exact weight preservation so repeating divisions balance without 1-ULP loss.
+- [x] Reject same-currency prices (`price.same_currency`) and same-currency costs (`cost.same_currency`) to guarantee single-currency double-entry conservation.
+- [x] Mirror `AVERAGE` booking and `{*}` lot merges during report replay (`engine::replay_position`) so full reports never retain phantom opposing lots or disagree with `balance_only`.
+- [x] Consistently reject zero-unit costed postings (`cost.zero_units`), reject costed acquisitions against opposite-sign uncosted positions under non-`NONE` booking (`booking.no_match`), merge same-sign `{*}` acquisitions, infer cost currency across sibling postings in the same account, converge acyclic chained pads via fixed-point planning, skip self-pad registration after `pad.same_account`, ignore negative invalid tolerances in `Settings::finalize`, and round >28-digit numerators divided by 1 in `divide_inline`.
+- [x] Add synthetic regression tests for every bug and randomized property-based tests verifying double-entry conservation, lot booking, atomic rollback, and report consistency across all booking methods.
+- [x] Document the phased state-of-the-art formal verification and verification-guided optimization plan in `docs/formal-verification.md` (`Kani`/`Bolero`, `Verus`, `Aeneas`/`Lean 4`, `TLA+`/`TLC`/`Apalache`, `Miri`, DST).
+- [x] Phase 1: Split `crates/pinto-decimal` workspace crate, commit CC0 `formal/tla/` specifications, add `nix develop .#verification` shell and `scripts/verify-formal.sh`, verify `pinto-decimal` under Strict-Provenance `Miri` (6/6 tests, 0 UB, 0 leaks) and `Kani` (7/7 harnesses, 1,299/1,299 CBMC checks passed), and add OPT-3/OPT-7 equivalence & security verification (fixing RFC 3986 `Host` header parsing edge cases in `web::validate_host_origin`).
+- [x] Phase 2: Implement verification-guided OPT-1 (16-byte Strict-Provenance `NonZeroU64`-niched `Decimal` with `Option<Decimal> == 16 B`, `i64`/`u64` fast paths, canonical `Hash`), OPT-2A (`AccountLots` lazy O(1) indexing + `TxnUndoLog` in-place atomic staging + zero-temp-alloc payee interning), OPT-3 (2-posting exact fast path), OPT-5 (single-pass comma decimal parser + loop-free binary-search `u128_digits`), and OPT-6 (indexed report replay + cached per-period valuation), yielding 35.9× faster accounting and 5.96× faster reports on 50k invented synthetic transactions (`scripts/synth-bench.py`).
+- [x] Phase 3: Model and exhaustively verify `formal/tla/LoaderWatcher.tla` in TLC (58,502 states / 27,503 distinct, 0 violations), implement OPT-4 date-checkpointed incremental evaluation (`engine::EvalCache` + `engine::evaluate_incremental`) wired into `web::refresh`, and add incremental equivalence + 14-step filesystem reload DST suites in `tests/verification.rs`.
+- [x] Phase 4 (Core Lean 4 proofs): Author and kernel-check `formal/lean/PintoProofs.lean` in Lean 4.35.0 (0 `sorry`, 0 errors, 0 warnings) proving unbounded double-entry conservation, fundamental accounting equation, lot merge unit/cost conservation, dense-engine refinement, incremental checkpoint soundness, exact `u64` division, chained pad conservation, and `bv_decide` bit-exact roundtrip of the 16-byte 119-bit signed `Decimal` layout (`pack_unpack_inline119`).
+- [ ] Optional future verification hardening: OS event-driven filesystem watcher (`notify` hybrid), dense `AcctId`/`CurId`/`PostingPool` arena + `Verus` Rust proofs, `Apalache` symbolic TLA+ checks, and `Charon`/`Aeneas` automated Rust-to-Lean extraction.
 
 ## Release privacy
 

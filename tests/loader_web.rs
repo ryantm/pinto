@@ -185,6 +185,54 @@ fn cached_loading_matches_fresh_loading_through_document_and_graph_changes() {
     check();
     write(root, "main.bean", OPEN);
     check(); // Removing an include prunes its entries and diagnostics.
+    // Opening a new account invalidates cached document discovery so pre-existing
+    // documents under that account directory are discovered on the next poll.
+    write(root, "docs/Assets/Vault/2024-01-06.receipt.pdf", "invented");
+    write(
+        root,
+        "main.bean",
+        &format!("{OPEN}include \"parts/**/*.bean\"\noption \"documents\" \"docs\"\n"),
+    );
+    write(
+        root,
+        "parts/sub/accounts.bean",
+        "2024-01-01 open Assets:Cash\n",
+    );
+    check();
+    write(
+        root,
+        "parts/sub/accounts.bean",
+        "2024-01-01 open Assets:Vault\n",
+    );
+    check();
+    let final_loaded = cache.read(&path);
+    assert!(final_loaded.parsed.entries.iter().any(|e| matches!(
+        &e.directive,
+        Directive::Document { account, .. } if e.generated && account == "Assets:Vault"
+    )));
+}
+
+#[test]
+fn streaming_agent_response_matches_dispatch() {
+    let s = loader::from_text(&format!("{OPEN}{TX}"));
+    for raw in [
+        json!({"id": 1, "method": "summary"}),
+        json!({"id": 2, "method": "entries", "params": {"account": "Assets", "limit": 10}}),
+        json!({"id": 3, "method": "balances", "params": {"account": "Assets:Cash"}}),
+        json!({"id": 4, "method": "reports", "params": {"as_of": "2024-01-31", "from": "2024-01-01", "balance_only": true}}),
+        json!({"id": 5, "method": "accounts"}),
+        json!({"id": 6, "method": "diagnostics"}),
+        json!({"id": 7, "method": "unknown_method"}),
+        json!({"id": 8, "method": "summary", "params": {"extra": 1}}),
+    ] {
+        let req_a: api::Request = serde_json::from_value(raw.clone()).unwrap();
+        let req_b: api::Request = serde_json::from_value(raw).unwrap();
+        let dispatched = api::dispatch(&s, req_a);
+        let mut buf = Vec::new();
+        api::write_response(&s, req_b, &mut buf).unwrap();
+        let streamed: Value = serde_json::from_slice(&buf).unwrap();
+        assert_eq!(streamed, dispatched);
+    }
 }
 
 #[tokio::test]

@@ -15,14 +15,14 @@ Pinto. Complete Beancount equivalence across every possible ledger is not claime
 | Metadata | String, account, currency, date, tag, boolean, decimal, amount, null; posting and directive metadata |
 | Stacks | `pushtag`, `poptag`, `pushmeta`, `popmeta`, nested values local to each file |
 | Includes | Recursive, relative, absolute, glob and recursive glob patterns; cycle diagnostics and deduplication |
-| Costs | Per-unit `{}`, total `{{}}`, compound `#`, date, label, merge marker, omitted components |
-| Prices | Per-unit `@` and signed-weight total `@@` annotations |
+| Costs | Per-unit `{}`, total `{{}}`, compound `#`, date, label, merge marker, omitted components (same-currency and zero-unit costed postings are rejected) |
+| Prices | Per-unit `@` and signed-weight total `@@` annotations (same-currency prices are rejected to preserve single-currency double-entry conservation) |
 | Inventory | Cost lots, reductions, short positions, label/date/cost selection |
 | Booking | `STRICT`, `STRICT_WITH_SIZE`, `FIFO`, `LIFO`, `HIFO`, `NONE`, and average-cost merging |
 | Interpolation | Missing units, currency, price, acquisition cost; a residual posting can expand across currencies |
-| Balancing | Cost takes precedence over price, currency-group residuals, inferred/explicit tolerances |
+| Balancing | Cost takes precedence over price, exact pre-normalization weight for total cost/price, currency-group residuals, inferred/explicit tolerances |
 | Assertions | Beginning-of-day checks, parent account aggregation, explicit local tolerance |
-| Padding | Generated balancing transactions at the pad date; subsequent assertions check the result |
+| Padding | Generated balancing transactions at the pad date (with fixed-point convergence for acyclic chained pads); subsequent assertions check the result |
 | Documents | Relative explicit references and automatic discovery under declared account directories |
 | Options | All option text is preserved; supported accounting options apply and unsupported behavior is diagnosed |
 | Plugins | Declaration and configuration preserved; execution produces an explicit unsupported-extension error |

@@ -30,7 +30,7 @@ pub struct AppState {
     pub ledger: watch::Sender<Arc<Snapshot>>,
     allowed_hosts: Vec<String>,
     upload_dir: Option<PathBuf>,
-    cache: Arc<Mutex<loader::Cache>>,
+    cache: Arc<Mutex<(loader::Cache, engine::EvalCache)>>,
 }
 impl AppState {
     pub fn new(snapshot: Snapshot) -> Self {
@@ -39,7 +39,10 @@ impl AppState {
             ledger,
             upload_dir: None,
             allowed_hosts: vec!["localhost".into(), "127.0.0.1".into(), "::1".into()],
-            cache: Arc::new(Mutex::new(loader::Cache::default())),
+            cache: Arc::new(Mutex::new((
+                loader::Cache::default(),
+                engine::EvalCache::default(),
+            ))),
         }
     }
     pub fn snapshot(&self) -> Arc<Snapshot> {
@@ -71,32 +74,106 @@ fn error(
     )
         .into_response(cx)
 }
+/// Parse and validate an HTTP `Host` header value (RFC 3986 `host [ ":" port ]`),
+/// returning the bare hostname (without IPv6 brackets or port) only when well-formed.
+pub fn extract_valid_hostname(host: &str) -> Option<&str> {
+    if host.is_empty()
+        || host
+            .bytes()
+            .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+    {
+        return None;
+    }
+    if let Some(after_open) = host.strip_prefix('[') {
+        let close = after_open.find(']')?;
+        let inner = &after_open[..close];
+        let rest = &after_open[close + 1..];
+        if inner.is_empty() || inner.contains(['[', ']', '@', '/']) {
+            return None;
+        }
+        if let Some(port) = rest.strip_prefix(':') {
+            if port.is_empty()
+                || !port.bytes().all(|b| b.is_ascii_digit())
+                || port.parse::<u16>().is_err()
+            {
+                return None;
+            }
+        } else if !rest.is_empty() {
+            return None;
+        }
+        return Some(inner);
+    }
+    if host.contains(['[', ']', '@', '/']) {
+        return None;
+    }
+    if let Some((name, port)) = host.split_once(':') {
+        if name.is_empty()
+            || port.is_empty()
+            || !port.bytes().all(|b| b.is_ascii_digit())
+            || port.parse::<u16>().is_err()
+        {
+            return None;
+        }
+        Some(name)
+    } else {
+        Some(host)
+    }
+}
+
+/// Pure Host & Origin allowlist validator (OPT-7 verification target).
+/// Returns `None` if allowed, or `Some((error_code, message))` if rejected.
+pub fn validate_host_origin(
+    allowed_hosts: &[String],
+    host: &str,
+    origin: Option<&str>,
+) -> Option<(&'static str, &'static str)> {
+    let Some(hostname) = extract_valid_hostname(host) else {
+        return Some(("http.host", "Unrecognized Host header"));
+    };
+    if !allowed_hosts
+        .iter()
+        .any(|allowed| allowed.eq_ignore_ascii_case(hostname))
+    {
+        return Some(("http.host", "Unrecognized Host header"));
+    }
+    if let Some(origin) = origin {
+        let matches_http = origin
+            .strip_prefix("http://")
+            .is_some_and(|rest| rest == host);
+        let matches_https = origin
+            .strip_prefix("https://")
+            .is_some_and(|rest| rest == host);
+        if !matches_http && !matches_https {
+            return Some(("http.origin", "Cross-origin requests are disabled"));
+        }
+    }
+    None
+}
+
+/// Pure upload filename confinement validator (OPT-7 verification target).
+pub fn is_valid_upload_filename(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 200
+        && !name.starts_with('.')
+        && !name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '/' | '\\' | ':'))
+}
+
 fn check_origin(cx: &Cx) -> Option<(&'static str, &'static str)> {
     let headers = request::headers(cx);
     let host = headers
         .get("host")
         .and_then(|h| h.to_str().ok())
         .unwrap_or("");
-    let hostname = if host.starts_with('[') {
-        host.split(']').next().unwrap_or("").trim_start_matches('[')
-    } else {
-        host.split(':').next().unwrap_or("")
+    let origin = match headers.get("origin") {
+        Some(val) => match val.to_str() {
+            Ok(s) => Some(s),
+            Err(_) => return Some(("http.origin", "Cross-origin requests are disabled")),
+        },
+        None => None,
     };
-    if !app_context::<AppState>(cx)
-        .allowed_hosts
-        .iter()
-        .any(|allowed| allowed.eq_ignore_ascii_case(hostname))
-    {
-        return Some(("http.host", "Unrecognized Host header"));
-    }
-    if let Some(origin) = headers.get("origin")
-        && origin.to_str().ok().is_none_or(|origin| {
-            origin != format!("http://{host}") && origin != format!("https://{host}")
-        })
-    {
-        return Some(("http.origin", "Cross-origin requests are disabled"));
-    }
-    None
+    validate_host_origin(&app_context::<AppState>(cx).allowed_hosts, host, origin)
 }
 async fn security(cx: &Cx, body: Body, next: Next<'_>) -> topcoat::Result<Response> {
     let mut response = if let Some((code, message)) = check_origin(cx) {
@@ -263,13 +340,7 @@ async fn upload_document(cx: &Cx, body: Body) -> topcoat::Result<Response> {
         }
     };
     let name = &input.filename;
-    if name.is_empty()
-        || name.len() > 200
-        || name.starts_with('.')
-        || name
-            .chars()
-            .any(|c| c.is_control() || matches!(c, '/' | '\\' | ':'))
-    {
+    if !is_valid_upload_filename(name) {
         return error(
             cx,
             StatusCode::BAD_REQUEST,
@@ -484,12 +555,20 @@ pub async fn refresh(state: &AppState, path: PathBuf) -> Result<bool, String> {
     tokio::task::spawn_blocking(move || {
         // Serialize refreshes through publication, so concurrent callers cannot
         // publish an older scan after a newer one.
-        let mut cache = state
+        let mut caches = state
             .cache
             .lock()
             .map_err(|_| "Reload cache lock failed".to_owned())?;
-        if let Some(loaded) = cache.read_if_changed(path, &state.snapshot().revision) {
-            let snapshot = engine::evaluate(loaded.parsed, loaded.files, loaded.revision);
+        let (loader_cache, eval_cache) = &mut *caches;
+        let prev = state.snapshot();
+        if let Some(loaded) = loader_cache.read_if_changed(path, &prev.revision) {
+            let snapshot = engine::evaluate_incremental(
+                eval_cache,
+                Some(&prev),
+                loaded.parsed,
+                loaded.files,
+                loaded.revision,
+            );
             state.ledger.send_replace(Arc::new(snapshot));
             Ok(true)
         } else {
@@ -508,11 +587,18 @@ pub async fn serve(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let initial_path = path.clone();
     let mut state = tokio::task::spawn_blocking(move || {
-        let mut cache = loader::Cache::default();
-        let loaded = cache.read(initial_path);
-        let snapshot = engine::evaluate(loaded.parsed, loaded.files, loaded.revision);
+        let mut loader_cache = loader::Cache::default();
+        let mut eval_cache = engine::EvalCache::default();
+        let loaded = loader_cache.read(initial_path);
+        let snapshot = engine::evaluate_incremental(
+            &mut eval_cache,
+            None,
+            loaded.parsed,
+            loaded.files,
+            loaded.revision,
+        );
         let mut state = AppState::new(snapshot);
-        state.cache = Arc::new(Mutex::new(cache));
+        state.cache = Arc::new(Mutex::new((loader_cache, eval_cache)));
         state
     })
     .await?;

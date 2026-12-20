@@ -250,3 +250,27 @@ fn parent_assertion_skips_lexically_adjacent_siblings() {
 "#,
     );
 }
+
+#[test]
+fn failed_uncosted_transaction_preserves_unmutated_postings_and_balances() {
+    let s = from_text(&format!(
+        "{OPEN}\
+         2024-01-02 *\n  Assets:Cash 10 USD\n  Equity:Start\n\
+         2024-01-03 *\n  Assets:Cash 5 USD\n  Expenses:Food -4 USD\n\
+         2024-01-04 *\n  Assets:Cash 2 EUR @ -1.5 USD\n  Equity:Start\n"
+    ));
+    assert!(!s.valid);
+    assert!(
+        s.diagnostics
+            .iter()
+            .any(|d| d.code == "transaction.unbalanced")
+    );
+    assert!(s.diagnostics.iter().any(|d| d.code == "price.negative"));
+    assert_eq!(s.balances["Assets:Cash"]["USD"], n("10"));
+    assert_eq!(s.balances["Equity:Start"]["USD"], n("-10"));
+    let Directive::Transaction { postings, .. } = &s.entries[7].directive else {
+        panic!()
+    };
+    assert!(postings[1].units.number.is_none());
+    assert!(!postings[1].inferred);
+}

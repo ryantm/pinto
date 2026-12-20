@@ -2,7 +2,7 @@ use clap::{Parser, Subcommand};
 use pinto::{api, engine, loader, web};
 use serde_json::json;
 use std::{
-    io::{self, BufRead, Read, Write},
+    io::{self, BufRead, BufWriter, Read, Write},
     net::SocketAddr,
     path::PathBuf,
     process::ExitCode,
@@ -67,14 +67,15 @@ enum Command {
     Agent { ledger: PathBuf },
 }
 fn print(value: impl serde::Serialize) -> Result<(), Box<dyn std::error::Error>> {
-    let mut out = io::stdout().lock();
+    let stdout = io::stdout().lock();
+    let mut out = BufWriter::with_capacity(64 * 1024, stdout);
     serde_json::to_writer(&mut out, &value)?;
     writeln!(&mut out)?;
+    out.flush()?;
     Ok(())
 }
-#[tokio::main]
-async fn main() -> ExitCode {
-    match run(Cli::parse()).await {
+fn main() -> ExitCode {
+    match run(Cli::parse()) {
         Ok(code) => ExitCode::from(code),
         Err(e) => {
             eprintln!("pinto: {e}");
@@ -82,7 +83,7 @@ async fn main() -> ExitCode {
         }
     }
 }
-async fn run(cli: Cli) -> Result<u8, Box<dyn std::error::Error>> {
+fn run(cli: Cli) -> Result<u8, Box<dyn std::error::Error>> {
     match cli.command {
         Command::Capabilities => print(api::capabilities())?,
         Command::Benchmark { ledger, iterations } => {
@@ -195,17 +196,20 @@ async fn run(cli: Cli) -> Result<u8, Box<dyn std::error::Error>> {
             allowed_hosts,
             upload_dir,
         } => {
-            web::serve(
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()?;
+            runtime.block_on(web::serve(
                 ledger,
                 bind,
                 Duration::from_millis(poll_ms),
                 allowed_hosts,
                 upload_dir,
-            )
-            .await?
+            ))?;
         }
         Command::Agent { ledger } => {
             let mut input = io::stdin().lock();
+            let mut out = BufWriter::with_capacity(64 * 1024, io::stdout().lock());
             let mut line = String::new();
             let mut cache = loader::Cache::default();
             let mut snapshot: Option<pinto::model::Snapshot> = None;
@@ -220,7 +224,7 @@ async fn run(cli: Cli) -> Result<u8, Box<dyn std::error::Error>> {
                 if line.len() > 2 * 1024 * 1024 {
                     return Err("Agent request exceeds 2 MiB".into());
                 }
-                let response = match serde_json::from_str::<api::Request>(&line) {
+                match serde_json::from_str::<api::Request>(&line) {
                     Ok(request) => {
                         let revision = snapshot.as_ref().map(|s| s.revision.as_str()).unwrap_or("");
                         if let Some(loaded) = cache.read_if_changed(&ledger, revision) {
@@ -230,14 +234,21 @@ async fn run(cli: Cli) -> Result<u8, Box<dyn std::error::Error>> {
                                 loaded.revision,
                             ));
                         }
-                        api::dispatch(snapshot.as_ref().expect("initial snapshot loaded"), request)
+                        api::write_response(
+                            snapshot.as_ref().expect("initial snapshot loaded"),
+                            request,
+                            &mut out,
+                        )?;
                     }
                     Err(e) => {
-                        json!({"schema_version":1,"id":null,"ok":false,"error":{"code":"request.parse","message":e.to_string()}})
+                        serde_json::to_writer(
+                            &mut out,
+                            &json!({"schema_version":1,"id":null,"ok":false,"error":{"code":"request.parse","message":e.to_string()}}),
+                        )?;
                     }
-                };
-                print(response)?;
-                io::stdout().flush()?;
+                }
+                writeln!(&mut out)?;
+                out.flush()?;
             }
         }
     }

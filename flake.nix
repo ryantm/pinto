@@ -15,7 +15,7 @@
             src = pkgs.lib.fileset.toSource {
               root = ./.;
               fileset = pkgs.lib.fileset.unions [
-                ./Cargo.toml ./Cargo.lock ./src ./tests ./docs/agent-schema.json
+                ./Cargo.toml ./Cargo.lock ./crates ./src ./tests ./docs/agent-schema.json
               ];
             };
             cargoLock.lockFile = ./Cargo.lock;
@@ -38,6 +38,12 @@
           };
           comparison = pkgs.mkShell {
             packages = with pkgs; [ cargo rustc gcc (python3.withPackages (ps: [ ps.beancount ])) ];
+          };
+          verification = pkgs.mkShell {
+            packages = with pkgs; [
+              cargo rustc rustfmt clippy gcc
+              lean4 cadical z3 jdk21
+            ];
           };
         });
     };

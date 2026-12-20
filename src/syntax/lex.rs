@@ -1,98 +1,216 @@
-use crate::model::{Decimal, Diagnostic, Source};
+use crate::model::{Decimal, Diagnostic, SharedStr, Source};
 use chrono::NaiveDate;
-use std::str::FromStr;
+use std::borrow::Cow;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TokenKind {
-    Word(String),
-    String(String),
+pub enum TokenKind<'a> {
+    Word(&'a str),
+    String(Cow<'a, str>),
     Number(Decimal),
     Date(NaiveDate),
-    Tag(String),
-    Link(String),
+    Tag(&'a str),
+    Link(&'a str),
     Symbol(char),
 }
+
 #[derive(Debug, Clone)]
-pub struct Token {
-    pub kind: TokenKind,
-    pub column: usize,
-}
-#[derive(Debug)]
-pub struct Line {
-    pub source: Source,
-    pub indented: bool,
-    pub tokens: Vec<Token>,
+pub struct Token<'a> {
+    pub kind: TokenKind<'a>,
+    pub column: u32,
 }
 
+#[inline]
 pub fn date(s: &str) -> Option<NaiveDate> {
-    if s.len() != 10 {
+    let b = s.as_bytes();
+    if b.len() != 10 {
         return None;
     }
-    NaiveDate::parse_from_str(s, "%Y-%m-%d")
-        .or_else(|_| NaiveDate::parse_from_str(s, "%Y/%m/%d"))
-        .ok()
+    parse_date_bytes(b)
 }
 
-pub fn lex(file: &str, input: &str) -> (Vec<Line>, Vec<Diagnostic>) {
-    let chars: Vec<char> = input.trim_start_matches('\u{feff}').chars().collect();
-    let (mut i, mut row, mut col) = (0, 1, 1);
-    let mut lines = Vec::new();
-    let mut diagnostics = Vec::new();
-    let mut tokens = Vec::new();
-    let mut source = Source::new(file, 1, 1);
+#[inline]
+fn parse_date_bytes(b: &[u8]) -> Option<NaiveDate> {
+    let sep = b[4];
+    if (sep != b'-' && sep != b'/') || b[7] != sep {
+        return None;
+    }
+    let d = |i: usize| -> Option<u32> {
+        let c = b[i];
+        c.is_ascii_digit().then(|| (c - b'0') as u32)
+    };
+    let year = (d(0)? * 1000 + d(1)? * 100 + d(2)? * 10 + d(3)?) as i32;
+    let month = d(5)? * 10 + d(6)?;
+    let day = d(8)? * 10 + d(9)?;
+    NaiveDate::from_ymd_opt(year, month, day)
+}
+
+#[inline]
+fn is_symbol_byte(b: u8) -> bool {
+    matches!(
+        b,
+        b'{' | b'}'
+            | b'@'
+            | b','
+            | b'~'
+            | b'('
+            | b')'
+            | b'+'
+            | b'-'
+            | b'*'
+            | b'/'
+            | b'#'
+            | b'?'
+            | b'!'
+            | b'|'
+            | b'&'
+            | b'%'
+    )
+}
+
+#[inline]
+fn is_word_stop_byte(b: u8) -> bool {
+    matches!(
+        b,
+        b' ' | b'\t'
+            | b'\r'
+            | b'\n'
+            | 0x0b
+            | 0x0c
+            | b';'
+            | b'"'
+            | b'{'
+            | b'}'
+            | b'@'
+            | b','
+            | b'~'
+            | b'('
+            | b')'
+            | b'+'
+            | b'*'
+            | b'/'
+            | b'#'
+            | b'^'
+            | b'?'
+            | b'!'
+            | b'|'
+            | b'&'
+    )
+}
+
+#[inline]
+fn is_tag_start_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '-'
+}
+
+#[inline]
+fn is_tag_char(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/')
+}
+
+/// Stream non-empty logical lines directly from UTF-8 `&str` without allocating
+/// `Vec<char>` or per-line `Vec<Token>` buffers.
+pub fn lex_lines<'a>(
+    file: &SharedStr,
+    input: &'a str,
+    diagnostics: &mut Vec<Diagnostic>,
+    mut on_line: impl FnMut(u32, bool, &mut Vec<Token<'a>>, &mut Vec<Diagnostic>),
+) {
+    let text = input.trim_start_matches('\u{feff}');
+    let bytes = text.as_bytes();
+    let len = bytes.len();
+    let mut i = 0usize;
+    let mut row = 1u32;
+    let mut col = 1u32;
+    let mut line_row = 1u32;
     let mut indented = false;
     let mut braces = 0usize;
-    while i < chars.len() {
-        let c = chars[i];
-        if c == '\n' {
+    let mut tokens: Vec<Token<'a>> = Vec::with_capacity(16);
+
+    while i < len {
+        let b = bytes[i];
+        if b == b'\n' {
             if !tokens.is_empty() {
-                lines.push(Line {
-                    source: source.clone(),
-                    indented,
-                    tokens: std::mem::take(&mut tokens),
-                });
+                on_line(line_row, indented, &mut tokens, diagnostics);
+                tokens.clear();
             }
             i += 1;
-            row += 1;
+            row = row.saturating_add(1);
             col = 1;
-            source.line = row;
+            line_row = row;
             indented = false;
             continue;
         }
-        if c.is_whitespace() {
+        if b == b' ' || b == b'\t' || b == b'\r' || b == 0x0b || b == 0x0c {
             if col == 1 {
                 indented = true;
             }
             i += 1;
-            col += 1;
+            col = col.saturating_add(1);
             continue;
         }
-        if c == ';' || (tokens.is_empty() && (!indented && (c == '*' || c == '#' || c == '%'))) {
-            while i < chars.len() && chars[i] != '\n' {
-                i += 1;
-                col += 1;
+        if b >= 0x80 {
+            let ch = text[i..].chars().next().expect("valid utf8");
+            if ch.is_whitespace() {
+                if col == 1 {
+                    indented = true;
+                }
+                i += ch.len_utf8();
+                col = col.saturating_add(1);
+                continue;
+            }
+        }
+        if b == b';' || (tokens.is_empty() && !indented && matches!(b, b'*' | b'#' | b'%')) {
+            while i < len && bytes[i] != b'\n' {
+                if bytes[i] < 0x80 {
+                    i += 1;
+                    col = col.saturating_add(1);
+                } else {
+                    let ch = text[i..].chars().next().expect("valid utf8");
+                    i += ch.len_utf8();
+                    col = col.saturating_add(1);
+                }
             }
             continue;
         }
+
         let start_col = col;
-        let kind = if c == '"' {
+        let kind = if b == b'"' {
             i += 1;
-            col += 1;
-            let mut value = String::new();
+            col = col.saturating_add(1);
+            let content_start = i;
+            let mut has_escape = false;
             let mut ended = false;
-            while i < chars.len() {
-                let x = chars[i];
-                i += 1;
-                col += 1;
-                if x == '"' {
+            let mut value = String::new();
+            while i < len {
+                let xb = bytes[i];
+                if xb == b'"' {
+                    if !has_escape {
+                        let slice = &text[content_start..i];
+                        i += 1;
+                        col = col.saturating_add(1);
+                        ended = true;
+                        tokens.push(Token {
+                            kind: TokenKind::String(Cow::Borrowed(slice)),
+                            column: start_col,
+                        });
+                        break;
+                    }
+                    i += 1;
+                    col = col.saturating_add(1);
                     ended = true;
                     break;
                 }
-                if x == '\\' && i < chars.len() {
-                    let escape = chars[i];
+                if xb == b'\\' && i + 1 < len {
+                    if !has_escape {
+                        has_escape = true;
+                        value.push_str(&text[content_start..i]);
+                    }
                     i += 1;
-                    col += 1;
-                    value.push(match escape {
+                    col = col.saturating_add(1);
+                    let esc = text[i..].chars().next().expect("valid utf8");
+                    i += esc.len_utf8();
+                    col = col.saturating_add(1);
+                    value.push(match esc {
                         'n' => '\n',
                         't' => '\t',
                         'r' => '\r',
@@ -100,134 +218,193 @@ pub fn lex(file: &str, input: &str) -> (Vec<Line>, Vec<Diagnostic>) {
                         'f' => '\u{c}',
                         other => other,
                     });
-                } else {
-                    value.push(x);
-                    if x == '\n' {
-                        row += 1;
-                        col = 1;
+                } else if xb < 0x80 {
+                    if has_escape {
+                        value.push(xb as char);
                     }
+                    i += 1;
+                    if xb == b'\n' {
+                        row = row.saturating_add(1);
+                        col = 1;
+                    } else {
+                        col = col.saturating_add(1);
+                    }
+                } else {
+                    let ch = text[i..].chars().next().expect("valid utf8");
+                    if has_escape {
+                        value.push(ch);
+                    }
+                    i += ch.len_utf8();
+                    col = col.saturating_add(1);
                 }
             }
+            if ended && !has_escape {
+                continue;
+            }
             if !ended {
+                if !has_escape {
+                    value.push_str(&text[content_start..i]);
+                }
                 diagnostics.push(Diagnostic::error(
                     "syntax.unterminated_string",
                     "Unterminated quoted string",
-                    &Source::new(file, source.line, start_col),
+                    &Source {
+                        file: file.clone(),
+                        line: line_row,
+                        column: start_col,
+                    },
                 ));
             }
-            TokenKind::String(value)
-        } else if ((c == '#' && braces == 0) || c == '^')
-            && chars
-                .get(i + 1)
-                .is_some_and(|x| x.is_alphanumeric() || *x == '_' || *x == '-')
+            TokenKind::String(Cow::Owned(value))
+        } else if ((b == b'#' && braces == 0) || b == b'^')
+            && i + 1 < len
+            && text[i + 1..].chars().next().is_some_and(is_tag_start_char)
         {
             i += 1;
-            col += 1;
+            col = col.saturating_add(1);
             let start = i;
-            while i < chars.len() && (chars[i].is_alphanumeric() || "_-./".contains(chars[i])) {
-                i += 1;
-                col += 1;
-            }
-            let value = chars[start..i].iter().collect();
-            if c == '#' {
-                TokenKind::Tag(value)
-            } else {
-                TokenKind::Link(value)
-            }
-        } else if c.is_ascii_digit()
-            || (c == '.' && chars.get(i + 1).is_some_and(char::is_ascii_digit))
-        {
-            let maybe_date: String = chars[i..chars.len().min(i + 10)].iter().collect();
-            if let Some(d) =
-                date(&maybe_date).filter(|_| chars.get(i + 10).is_none_or(|c| !c.is_alphanumeric()))
-            {
-                i += 10;
-                col += 10;
-                TokenKind::Date(d)
-            } else {
-                let start = i;
-                let mut dot = false;
-                while i < chars.len() {
-                    let x = chars[i];
-                    if x.is_ascii_digit() {
+            while i < len {
+                let xb = bytes[i];
+                if xb < 0x80 {
+                    if xb.is_ascii_alphanumeric() || matches!(xb, b'_' | b'-' | b'.' | b'/') {
                         i += 1;
-                        col += 1;
-                    } else if x == '.' && !dot {
-                        dot = true;
-                        i += 1;
-                        col += 1;
-                    } else if x == ',' && !dot && chars.get(i + 1).is_some_and(char::is_ascii_digit)
-                    {
-                        i += 1;
-                        col += 1;
+                        col = col.saturating_add(1);
+                    } else {
+                        break;
+                    }
+                } else {
+                    let ch = text[i..].chars().next().expect("valid utf8");
+                    if is_tag_char(ch) {
+                        i += ch.len_utf8();
+                        col = col.saturating_add(1);
                     } else {
                         break;
                     }
                 }
-                let raw: String = chars[start..i].iter().collect();
-                let number = raw.replace(',', "");
-                let groups: Vec<_> = raw.split('.').next().unwrap_or("").split(',').collect();
-                let bad_groups = groups.len() > 1
-                    && (groups[0].is_empty()
-                        || groups[0].len() > 3
-                        || groups[1..].iter().any(|s| s.len() != 3));
-                if number.len() > 4096 || bad_groups {
+            }
+            let slice = &text[start..i];
+            if b == b'#' {
+                TokenKind::Tag(slice)
+            } else {
+                TokenKind::Link(slice)
+            }
+        } else if b.is_ascii_digit() || (b == b'.' && i + 1 < len && bytes[i + 1].is_ascii_digit())
+        {
+            let matched_date = if i + 10 <= len {
+                parse_date_bytes(&bytes[i..i + 10]).filter(|_| {
+                    i + 10 == len
+                        || !text[i + 10..]
+                            .chars()
+                            .next()
+                            .is_some_and(char::is_alphanumeric)
+                })
+            } else {
+                None
+            };
+            if let Some(d) = matched_date {
+                i += 10;
+                col = col.saturating_add(10);
+                TokenKind::Date(d)
+            } else {
+                let start = i;
+                let mut dot = false;
+                let mut comma_count = 0usize;
+                while i < len {
+                    let xb = bytes[i];
+                    if xb.is_ascii_digit() {
+                        i += 1;
+                        col = col.saturating_add(1);
+                    } else if xb == b'.' && !dot {
+                        dot = true;
+                        i += 1;
+                        col = col.saturating_add(1);
+                    } else if xb == b',' && !dot && i + 1 < len && bytes[i + 1].is_ascii_digit() {
+                        comma_count += 1;
+                        i += 1;
+                        col = col.saturating_add(1);
+                    } else {
+                        break;
+                    }
+                }
+                let raw = &text[start..i];
+                let bad_groups = if comma_count > 0 {
+                    let int_part = raw.split('.').next().unwrap_or("");
+                    let mut groups = int_part.split(',');
+                    let first = groups.next().unwrap_or("");
+                    first.is_empty() || first.len() > 3 || groups.any(|g| g.len() != 3)
+                } else {
+                    false
+                };
+                if raw.len() - comma_count > 4096 || bad_groups {
                     diagnostics.push(Diagnostic::error(
                         "syntax.number",
                         "Invalid thousands grouping or number exceeds 4096 digits",
-                        &Source::new(file, row, start_col),
+                        &Source {
+                            file: file.clone(),
+                            line: row,
+                            column: start_col,
+                        },
                     ));
                     TokenKind::Word(raw)
                 } else {
-                    match Decimal::from_str(&number) {
-                        Ok(n) => TokenKind::Number(n),
-                        Err(_) => {
+                    match Decimal::parse_lexed_number(raw) {
+                        Some(n) => TokenKind::Number(n),
+                        None => {
                             diagnostics.push(Diagnostic::error(
                                 "syntax.number",
                                 "Invalid decimal number",
-                                &Source::new(file, row, start_col),
+                                &Source {
+                                    file: file.clone(),
+                                    line: row,
+                                    column: start_col,
+                                },
                             ));
                             TokenKind::Word(raw)
                         }
                     }
                 }
             }
-        } else if "{}@,~()+-*/#?!|&%".contains(c) {
+        } else if is_symbol_byte(b) {
             i += 1;
-            col += 1;
-            TokenKind::Symbol(c)
+            col = col.saturating_add(1);
+            if b == b'{' {
+                braces += 1;
+            } else if b == b'}' {
+                braces = braces.saturating_sub(1);
+            }
+            TokenKind::Symbol(b as char)
         } else {
             let start = i;
-            while i < chars.len()
-                && !chars[i].is_whitespace()
-                && !";\"{}@,~()+*/#^?!|&".contains(chars[i])
-            {
-                i += 1;
-                col += 1;
+            while i < len {
+                let xb = bytes[i];
+                if xb < 0x80 {
+                    if is_word_stop_byte(xb) {
+                        break;
+                    }
+                    i += 1;
+                    col = col.saturating_add(1);
+                } else {
+                    let ch = text[i..].chars().next().expect("valid utf8");
+                    if ch.is_whitespace() {
+                        break;
+                    }
+                    i += ch.len_utf8();
+                    col = col.saturating_add(1);
+                }
             }
             if start == i {
-                i += 1;
-                col += 1;
+                let ch = text[i..].chars().next().expect("valid utf8");
+                i += ch.len_utf8();
+                col = col.saturating_add(1);
             }
-            TokenKind::Word(chars[start..i].iter().collect())
+            TokenKind::Word(&text[start..i])
         };
-        if kind == TokenKind::Symbol('{') {
-            braces += 1;
-        }
-        if kind == TokenKind::Symbol('}') {
-            braces = braces.saturating_sub(1);
-        }
         tokens.push(Token {
             kind,
             column: start_col,
         });
     }
     if !tokens.is_empty() {
-        lines.push(Line {
-            source,
-            indented,
-            tokens,
-        });
+        on_line(line_row, indented, &mut tokens, diagnostics);
     }
-    (lines, diagnostics)
 }

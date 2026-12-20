@@ -1,9 +1,8 @@
 //! Financial reports over validated, booked entries. All valuation uses decimals.
 use crate::{engine, model::*};
-use bigdecimal::Zero;
 use chrono::{Datelike, Days, Local, Months, NaiveDate};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -38,8 +37,8 @@ pub struct Value {
     /// None means at least one remaining exposure cannot be converted.
     pub amount: Option<Decimal>,
     pub known: Decimal,
-    pub unpriced: BTreeMap<String, Decimal>,
-    pub cost_fallback: BTreeSet<String>,
+    pub unpriced: BTreeMap<SharedStr, Decimal>,
+    pub cost_fallback: BTreeSet<SharedStr>,
 }
 impl Default for Value {
     fn default() -> Self {
@@ -68,20 +67,28 @@ impl Value {
     }
     fn add(&mut self, other: &Self) {
         self.known = context(&self.known + &other.known);
-        for (currency, number) in &other.unpriced {
-            let v = self.unpriced.entry(currency.clone()).or_default();
-            *v = context(&*v + number);
+        if !other.unpriced.is_empty() {
+            for (currency, number) in &other.unpriced {
+                if let Some(v) = self.unpriced.get_mut(currency.as_str()) {
+                    *v = context(&*v + number);
+                } else {
+                    self.unpriced
+                        .insert(currency.clone(), context(number.clone()));
+                }
+            }
+            self.unpriced.retain(|_, n| !n.is_zero());
         }
-        self.unpriced.retain(|_, n| !n.is_zero());
-        self.cost_fallback
-            .extend(other.cost_fallback.iter().cloned());
+        if !other.cost_fallback.is_empty() {
+            self.cost_fallback
+                .extend(other.cost_fallback.iter().cloned());
+        }
         self.amount = self.unpriced.is_empty().then(|| self.known.clone());
     }
     fn negated(mut self) -> Self {
         self.amount = self.amount.map(|n| -n);
         self.known = -self.known;
         for number in self.unpriced.values_mut() {
-            *number = -number.clone();
+            *number = -&*number;
         }
         self
     }
@@ -135,51 +142,77 @@ pub struct Report {
     pub periods: Vec<Period>,
 }
 
+#[derive(Clone)]
+enum EdgeRate {
+    Direct(Decimal),
+    /// Reciprocal `1 / denom`, computed lazily only if BFS actually traverses this edge.
+    Inverse(Decimal),
+}
+
 /// Latest dated quotes, including reciprocal edges. Breadth-first conversion
 /// chooses the fewest hops, with deterministic currency ordering for ties.
 #[derive(Default)]
 struct Rates {
-    edges: BTreeMap<String, BTreeMap<String, Decimal>>,
-    to_target: BTreeMap<String, Decimal>,
+    edges: BTreeMap<SharedStr, BTreeMap<SharedStr, EdgeRate>>,
+    to_target: BTreeMap<SharedStr, Decimal>,
 }
 impl Rates {
-    fn observe(&mut self, source: &str, amount: &Amount) {
-        if source == amount.currency {
+    fn observe(&mut self, source: &SharedStr, amount: &Amount) {
+        if source == &amount.currency {
             return;
         }
-        self.edges
-            .entry(amount.currency.clone())
-            .or_default()
-            .insert(source.to_owned(), amount.number.clone());
-        let reverse = self.edges.entry(source.to_owned()).or_default();
-        reverse.remove(&amount.currency);
+        let fwd = if let Some(m) = self.edges.get_mut(amount.currency.as_str()) {
+            m
+        } else {
+            self.edges.entry(amount.currency.clone()).or_default()
+        };
+        fwd.insert(source.clone(), EdgeRate::Direct(amount.number.clone()));
+        let reverse = if let Some(m) = self.edges.get_mut(source.as_str()) {
+            m
+        } else {
+            self.edges.entry(source.clone()).or_default()
+        };
+        reverse.remove(amount.currency.as_str());
         if !amount.number.is_zero() {
             reverse.insert(
                 amount.currency.clone(),
-                divide(1.into(), amount.number.clone()),
+                EdgeRate::Inverse(amount.number.clone()),
             );
         }
         self.to_target.clear();
     }
-    fn rate(&mut self, source: &str, target: &str) -> Option<Decimal> {
+    fn rate(&mut self, source: &str, target: &str) -> Option<&Decimal> {
         if self.to_target.is_empty() {
-            self.to_target.insert(target.to_owned(), 1.into());
-            let mut queue = VecDeque::from([target.to_owned()]);
+            let target_s = SharedStr::from(target);
+            self.to_target.insert(target_s.clone(), Decimal::from(1));
+            let mut queue = VecDeque::from([target_s]);
             while let Some(currency) = queue.pop_front() {
-                for (neighbor, rate) in self.edges.get(&currency).into_iter().flatten() {
-                    if !self.to_target.contains_key(neighbor) {
-                        self.to_target
-                            .insert(neighbor.clone(), context(rate * &self.to_target[&currency]));
-                        queue.push_back(neighbor.clone());
+                let cur_rate = self.to_target[currency.as_str()].clone();
+                if let Some(neighbors) = self.edges.get(currency.as_str()) {
+                    for (neighbor, edge) in neighbors {
+                        if !self.to_target.contains_key(neighbor.as_str()) {
+                            let step = match edge {
+                                EdgeRate::Direct(r) => context(r * &cur_rate),
+                                EdgeRate::Inverse(denom) => {
+                                    let inv = divide(Decimal::from(1), denom.clone());
+                                    context(&inv * &cur_rate)
+                                }
+                            };
+                            self.to_target.insert(neighbor.clone(), step);
+                            queue.push_back(neighbor.clone());
+                        }
                     }
                 }
             }
         }
-        self.to_target.get(source).cloned()
+        self.to_target.get(source)
     }
     fn convert(&mut self, amount: &Amount, target: &str) -> Value {
         if amount.number.is_zero() {
             return Value::default();
+        }
+        if amount.currency == target {
+            return Value::priced(context(amount.number.clone()));
         }
         match self.rate(&amount.currency, target) {
             Some(rate) => Value::priced(context(&amount.number * rate)),
@@ -193,7 +226,7 @@ impl Rates {
                 return market;
             }
         }
-        if let Some(cost) = &p.cost {
+        if let Some(cost) = p.cost.as_deref() {
             let mut result = self.convert(
                 &Amount {
                     number: context(&p.units.number * &cost.number),
@@ -214,6 +247,7 @@ impl Rates {
         Ok(self.convert(&amount, target))
     }
 }
+#[inline]
 fn within(account: &str, root: &str) -> bool {
     account == root
         || account
@@ -228,7 +262,7 @@ fn root(snapshot: &Snapshot, name: &str) -> String {
         .cloned()
         .unwrap_or_else(|| name.to_owned())
 }
-fn section(values: BTreeMap<String, Value>, root: &str) -> Section {
+fn section(values: BTreeMap<SharedStr, Value>, root: &str) -> Section {
     let mut total = Value::default();
     let mut rolled: BTreeMap<String, Value> = BTreeMap::new();
     let mut parents = BTreeSet::new();
@@ -239,14 +273,22 @@ fn section(values: BTreeMap<String, Value>, root: &str) -> Section {
         total.add(&value);
         let mut name = account.as_str();
         loop {
-            rolled.entry(name.to_owned()).or_default().add(&value);
+            if let Some(existing) = rolled.get_mut(name) {
+                existing.add(&value);
+            } else {
+                let mut v = Value::default();
+                v.add(&value);
+                rolled.insert(name.to_owned(), v);
+            }
             let Some((parent, _)) = name.rsplit_once(':') else {
                 break;
             };
             if parent == root {
                 break;
             }
-            parents.insert(parent.to_owned());
+            if !parents.contains(parent) {
+                parents.insert(parent.to_owned());
+            }
             name = parent;
         }
     }
@@ -262,35 +304,120 @@ fn section(values: BTreeMap<String, Value>, root: &str) -> Section {
         .collect();
     Section { total, rows }
 }
-fn balance_sheet(
-    inventory: &BTreeMap<String, Vec<Position>>,
+fn balance_sheet_from_positions<'a>(
+    positions: impl Iterator<Item = &'a Position>,
     rates: &mut Rates,
     currency: &str,
     basis: Basis,
     assets_root: &str,
     liabilities_root: &str,
 ) -> BalanceSheet {
-    let mut assets = BTreeMap::<String, Value>::new();
-    let mut liabilities = BTreeMap::<String, Value>::new();
-    for (account, positions) in inventory {
-        let (values, sign) = if within(account, assets_root) {
+    let mut assets = BTreeMap::<SharedStr, Value>::new();
+    let mut liabilities = BTreeMap::<SharedStr, Value>::new();
+    for p in positions {
+        let (values, sign) = if within(&p.account, assets_root) {
             (&mut assets, false)
-        } else if within(account, liabilities_root) {
+        } else if within(&p.account, liabilities_root) {
             (&mut liabilities, true)
         } else {
             continue;
         };
-        let total = values.entry(account.clone()).or_default();
-        for p in positions {
-            let mut value = rates.position(p, currency, basis);
-            if sign {
-                value = value.negated();
-            }
+        let mut value = rates.position(p, currency, basis);
+        if sign {
+            value = value.negated();
+        }
+        if let Some(total) = values.get_mut(p.account.as_str()) {
             total.add(&value);
+        } else {
+            let mut total = Value::default();
+            total.add(&value);
+            values.insert(p.account.clone(), total);
         }
     }
     let assets = section(assets, assets_root);
     let liabilities = section(liabilities, liabilities_root);
+    let mut net_worth = assets.total.clone();
+    net_worth.add(&liabilities.total.clone().negated());
+    BalanceSheet {
+        assets,
+        liabilities,
+        net_worth,
+    }
+}
+fn value_account(
+    lots: &engine::AccountLots,
+    rates: &mut Rates,
+    currency: &str,
+    basis: Basis,
+    negate: bool,
+) -> Value {
+    let mut total = Value::default();
+    for p in lots.iter() {
+        let mut value = rates.position(p, currency, basis);
+        if negate {
+            value = value.negated();
+        }
+        total.add(&value);
+    }
+    total
+}
+
+#[allow(clippy::too_many_arguments)]
+fn balance_sheet_cached(
+    inventory: &engine::Inventory,
+    cached_assets: &mut BTreeMap<SharedStr, Value>,
+    cached_liabilities: &mut BTreeMap<SharedStr, Value>,
+    dirty: &mut HashSet<SharedStr, FastBuildHasher>,
+    rates_changed: bool,
+    rates: &mut Rates,
+    currency: &str,
+    basis: Basis,
+    assets_root: &str,
+    liabilities_root: &str,
+) -> BalanceSheet {
+    if rates_changed {
+        cached_assets.clear();
+        cached_liabilities.clear();
+        for (acct, lots) in inventory {
+            if within(acct, assets_root) {
+                cached_assets.insert(
+                    acct.clone(),
+                    value_account(lots, rates, currency, basis, false),
+                );
+            } else if within(acct, liabilities_root) {
+                cached_liabilities.insert(
+                    acct.clone(),
+                    value_account(lots, rates, currency, basis, true),
+                );
+            }
+        }
+    } else {
+        for acct in dirty.iter() {
+            let lots = inventory.get(acct.as_str());
+            if within(acct, assets_root) {
+                if let Some(lots) = lots {
+                    cached_assets.insert(
+                        acct.clone(),
+                        value_account(lots, rates, currency, basis, false),
+                    );
+                } else {
+                    cached_assets.remove(acct.as_str());
+                }
+            } else if within(acct, liabilities_root) {
+                if let Some(lots) = lots {
+                    cached_liabilities.insert(
+                        acct.clone(),
+                        value_account(lots, rates, currency, basis, true),
+                    );
+                } else {
+                    cached_liabilities.remove(acct.as_str());
+                }
+            }
+        }
+    }
+    dirty.clear();
+    let assets = section(cached_assets.clone(), assets_root);
+    let liabilities = section(cached_liabilities.clone(), liabilities_root);
     let mut net_worth = assets.total.clone();
     net_worth.add(&liabilities.total.clone().negated());
     BalanceSheet {
@@ -333,34 +460,35 @@ pub fn build(snapshot: &Snapshot, query: Query) -> Result<Report, String> {
     if (as_of.year() - from.year()) * 12 + as_of.month() as i32 - from.month() as i32 >= 600 {
         return Err("Choose a report range shorter than 50 years".into());
     }
-    let mut frequencies: BTreeMap<String, usize> = BTreeMap::new();
+    let mut frequencies: HashMap<&str, usize, FastBuildHasher> = HashMap::default();
     for entry in &snapshot.entries {
         match &entry.directive {
             Directive::Transaction { postings, .. } => {
                 for p in postings {
-                    if let Some(c) = &p.units.currency {
-                        *frequencies.entry(c.clone()).or_default() += 1;
+                    if let Some(c) = p.units.currency.as_deref() {
+                        *frequencies.entry(c).or_default() += 1;
                     }
-                    for c in [
-                        p.cost.as_ref().and_then(|cost| cost.currency.as_ref()),
-                        p.price
-                            .as_ref()
-                            .and_then(|price| price.amount.currency.as_ref()),
-                    ]
-                    .into_iter()
-                    .flatten()
+                    if let Some(c) = p.cost.as_deref().and_then(|cost| cost.currency.as_deref()) {
+                        frequencies.entry(c).or_default();
+                    }
+                    if let Some(c) = p
+                        .price
+                        .as_deref()
+                        .and_then(|price| price.amount.currency.as_deref())
                     {
-                        frequencies.entry(c.clone()).or_default();
+                        frequencies.entry(c).or_default();
                     }
                 }
             }
             Directive::Price { currency, amount } => {
-                frequencies.entry(currency.clone()).or_default();
-                frequencies.entry(amount.currency.clone()).or_default();
+                frequencies.entry(currency.as_str()).or_default();
+                frequencies.entry(amount.currency.as_str()).or_default();
             }
             _ => {}
         }
     }
+    let mut freq_sorted: Vec<(&str, usize)> = frequencies.into_iter().collect();
+    freq_sorted.sort_by_key(|(c, _)| *c);
     let preferred = snapshot
         .options
         .get("operating_currency")
@@ -370,16 +498,16 @@ pub fn build(snapshot: &Snapshot, query: Query) -> Result<Report, String> {
         .first()
         .cloned()
         .or_else(|| {
-            frequencies
+            freq_sorted
                 .iter()
                 .max_by_key(|(_, n)| *n)
-                .map(|(c, _)| c.clone())
+                .map(|(c, _)| (*c).to_owned())
         })
         .unwrap_or_else(|| "USD".into());
     let mut currencies = preferred;
-    for c in frequencies.keys() {
-        if !currencies.contains(c) {
-            currencies.push(c.clone());
+    for &(c, _) in &freq_sorted {
+        if !currencies.iter().any(|existing| existing == c) {
+            currencies.push(c.to_owned());
         }
     }
     if currencies.is_empty() {
@@ -395,7 +523,50 @@ pub fn build(snapshot: &Snapshot, query: Query) -> Result<Report, String> {
         root(snapshot, "Income"),
         root(snapshot, "Expenses"),
     );
-    let mut inventory = BTreeMap::<String, Vec<Position>>::new();
+
+    // Fast path: when balance_only is requested at or after the final ledger entry,
+    // snapshot.positions already holds the exact final inventory.
+    if query.balance_only && snapshot.entries.last().is_none_or(|e| e.date <= as_of) {
+        let mut rates = Rates::default();
+        for entry in &snapshot.entries {
+            if let Directive::Price { currency, amount } = &entry.directive {
+                rates.observe(currency, amount);
+            }
+        }
+        let sheet = balance_sheet_from_positions(
+            snapshot.positions.iter(),
+            &mut rates,
+            &currency,
+            query.basis,
+            &assets_root,
+            &liabilities_root,
+        );
+        return Ok(Report {
+            schema_version: 1,
+            revision: snapshot.revision.clone(),
+            valid: true,
+            title: snapshot
+                .options
+                .get("title")
+                .and_then(|v| v.last())
+                .cloned()
+                .unwrap_or_else(|| "Your ledger".into()),
+            currency,
+            currencies,
+            as_of,
+            from,
+            first_date,
+            interval: query.interval,
+            basis: query.basis,
+            balance_sheet: sheet,
+            periods: vec![],
+        });
+    }
+
+    let mut inventory = engine::Inventory::new();
+    let mut cached_assets = BTreeMap::<SharedStr, Value>::new();
+    let mut cached_liabilities = BTreeMap::<SharedStr, Value>::new();
+    let mut dirty_accounts = HashSet::<SharedStr, FastBuildHasher>::default();
     let mut rates = Rates::default();
     let mut index = 0;
     let mut periods = vec![];
@@ -417,29 +588,47 @@ pub fn build(snapshot: &Snapshot, query: Query) -> Result<Report, String> {
             .ok_or("Report date overflow")?;
         let start = period_start.max(from);
         let end = full_end.min(as_of);
-        let mut income = BTreeMap::<String, Value>::new();
-        let mut expenses = BTreeMap::<String, Value>::new();
+        let mut income = BTreeMap::<SharedStr, Value>::new();
+        let mut expenses = BTreeMap::<SharedStr, Value>::new();
+        let mut rates_changed = false;
         while let Some(entry) = snapshot.entries.get(index).filter(|e| e.date <= end) {
             match &entry.directive {
-                Directive::Price { currency, amount } => rates.observe(currency, amount),
+                Directive::Price { currency, amount } => {
+                    rates.observe(currency, amount);
+                    rates_changed = true;
+                }
                 Directive::Transaction { postings, .. } => {
                     for p in postings {
                         if !query.balance_only && entry.date >= start {
                             if within(&p.account, &income_root) {
-                                income
-                                    .entry(p.account.clone())
-                                    .or_default()
-                                    .add(&rates.flow(p, &currency)?.negated());
+                                let v = rates.flow(p, &currency)?.negated();
+                                if let Some(acc) = income.get_mut(p.account.as_str()) {
+                                    acc.add(&v);
+                                } else {
+                                    let mut acc = Value::default();
+                                    acc.add(&v);
+                                    income.insert(p.account.clone(), acc);
+                                }
                             } else if within(&p.account, &expenses_root) {
-                                expenses
-                                    .entry(p.account.clone())
-                                    .or_default()
-                                    .add(&rates.flow(p, &currency)?);
+                                let v = rates.flow(p, &currency)?;
+                                if let Some(acc) = expenses.get_mut(p.account.as_str()) {
+                                    acc.add(&v);
+                                } else {
+                                    let mut acc = Value::default();
+                                    acc.add(&v);
+                                    expenses.insert(p.account.clone(), acc);
+                                }
                             }
                         }
                         if within(&p.account, &assets_root) || within(&p.account, &liabilities_root)
                         {
-                            engine::add_position(
+                            let method = snapshot
+                                .accounts
+                                .get(p.account.as_str())
+                                .map_or("STRICT", |a| a.booking.as_str());
+                            let merge = p.cost.as_deref().is_some_and(|c| c.merge);
+                            dirty_accounts.insert(p.account.clone());
+                            engine::replay_position(
                                 &mut inventory,
                                 Position {
                                     account: p.account.clone(),
@@ -449,9 +638,9 @@ pub fn build(snapshot: &Snapshot, query: Query) -> Result<Report, String> {
                                         .ok_or("Unresolved posting in report")?,
                                     cost: p
                                         .cost
-                                        .as_ref()
+                                        .as_deref()
                                         .map(|c| {
-                                            Ok::<_, String>(Cost {
+                                            Ok::<_, String>(Box::new(Cost {
                                                 number: c
                                                     .per
                                                     .clone()
@@ -462,10 +651,12 @@ pub fn build(snapshot: &Snapshot, query: Query) -> Result<Report, String> {
                                                     .ok_or("Unresolved cost currency in report")?,
                                                 date: c.date.unwrap_or(entry.date),
                                                 label: c.label.clone(),
-                                            })
+                                            }))
                                         })
                                         .transpose()?,
                                 },
+                                method,
+                                merge,
                             );
                         }
                     }
@@ -474,8 +665,12 @@ pub fn build(snapshot: &Snapshot, query: Query) -> Result<Report, String> {
             }
             index += 1;
         }
-        sheet = balance_sheet(
+        sheet = balance_sheet_cached(
             &inventory,
+            &mut cached_assets,
+            &mut cached_liabilities,
+            &mut dirty_accounts,
+            rates_changed,
             &mut rates,
             &currency,
             query.basis,

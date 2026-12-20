@@ -1,4 +1,5 @@
 pub mod api;
+pub use pinto_decimal as decimal;
 pub mod engine;
 pub mod loader;
 pub mod model;
