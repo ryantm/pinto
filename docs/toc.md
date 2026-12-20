@@ -1,6 +1,8 @@
 # Pinto
 
-* [Introduction](#introduction)
+* [Welcome to Pinto](#introduction)
+* [Plain-text accounting basics](#accounting-basics)
+* [Personal & company finance examples](#guides)
 * [Getting started](#getting-started)
 * [Financial reports](#reports)
 * [Ledger compatibility](#compatibility)

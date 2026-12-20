@@ -1,5 +1,17 @@
 # Financial reports {#reports}
 
+Pinto's web interface is organized around the three core questions most people
+and businesses actually ask about their money:
+
+- **Balance sheet** (*"What am I worth today?"*): Everything you own (`Assets`),
+  everything you owe (`Liabilities`), and the difference between them (**Net
+  worth**).
+- **Net worth** (*"Am I moving in the right direction?"*): How your net worth
+  changed from month to month or quarter to quarter.
+- **Profit & loss** (*"Where did the money come from and where did it go?"*):
+  Income, expenses, and net savings/profit across adjacent monthly or quarterly
+  columns.
+
 The balance sheet is Pinto's home page. It groups asset and liability accounts,
 shows parent account totals, and calculates net worth as assets minus liabilities.
 Liabilities are displayed as positive amounts owed. Parent subtotals are not
