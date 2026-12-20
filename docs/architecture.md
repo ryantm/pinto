@@ -24,25 +24,27 @@ Topcoat is MIT-licensed; Pinto's original work remains CC0.
 
 | Module | Responsibility |
 | --- | --- |
-| `model` | Decimal values, directives, metadata, postings, diagnostics, snapshots |
-| `syntax` | UTF-8 tokenization, expressions, source locations, directive parsing |
-| `loader` | Local file graph, recursive glob includes, documents, content revision |
-| `engine` | Account validation, booking, interpolation, assertions, padding |
+| `pinto-decimal` | 16-byte strict-provenance `Decimal` (`Option<Decimal> == 16 B`), `i64`/`u64` fast paths, 28-digit half-even division, `BigDecimal` overflow fallback |
+| `model` | Directives, interned `SharedStr`, metadata, postings, diagnostics, snapshots |
+| `syntax` | UTF-8 tokenization, single-pass decimal lexing, expressions, source locations, directive parsing |
+| `loader` | Local file graph, parallel recursive glob includes, documents, content revision |
+| `engine` | Account validation, indexed `AccountLots` + undo-logged atomic staging, interpolation, assertions, padding, date-checkpointed `EvalCache` |
 | `api` | Filters, pagination, JSON agent dispatch, summary and balance views |
-| `reports` | Historical prices, balance sheet, net worth, monthly and quarterly income |
-| `web` | HTTP routes, live snapshots, SSE, security headers |
+| `reports` | Historical prices, indexed balance sheet, net worth, cached monthly and quarterly income |
+| `web` | HTTP routes, live snapshots, SSE, RFC 3986 Host/Origin and security headers |
 
 The loader rereads the graph and re-expands includes at every polling interval.
 A content digest includes source paths, contents, discovered document paths,
 and read errors. The web server and JSON-line agent retain parsed files in memory,
 keyed by a SHA-256 digest of their contents. Unchanged revisions skip syntax-tree
-assembly and accounting evaluation. Changed files are reparsed, and accounting is
-recomputed for the complete graph. Removed files leave the cache. Every scan
-rehashes contents and repeats include/document discovery, including when file
-sizes and modification times are unchanged. A shared pool of eight workers lists
-document directories concurrently. Results are consumed in sorted depth-first
-order so traversal timing cannot change the revision or entry ordering. No
-cache is written to disk.
+assembly and accounting evaluation. The web server also keeps a date-checkpointed `EvalCache` in memory so reloads
+that modify recent entries reuse verified historical checkpoints when
+configuration, declared accounts, and clean prefixes match. Removed files leave
+the cache. Every scan rehashes contents and repeats include/document discovery,
+including when file sizes and modification times are unchanged. A shared pool of
+workers lists document directories and reads/parses included files concurrently.
+Results are consumed in sorted depth-first order so traversal timing cannot
+change the revision or entry ordering. No cache is written to disk.
 
 A new snapshot is built off the HTTP worker threads, then swapped atomically.
 Readers can finish against their previous immutable snapshot. SSE transmits the

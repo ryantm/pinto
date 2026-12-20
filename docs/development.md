@@ -6,8 +6,8 @@ fixture and must never enter commits, logs, screenshots, or CI.
 
 ```sh
 cargo fmt --all --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
+cargo clippy --workspace --locked --all-targets -- -D warnings
+cargo test --workspace --locked
 cargo run -- check fixtures/demo/main.beancount
 node --test scripts/statement.test.mjs
 node scripts/server-smoke.mjs
@@ -15,9 +15,11 @@ node scripts/server-smoke.mjs
 
 Rust 1.98 or newer is required by Topcoat 0.9. Use `nix develop` for the
 pinned compatible Rust compiler, formatting/lint tools, and linker.
+`nix develop .#verification` supplies Lean 4, CaDiCaL, Z3, and JDK 21 for
+running `./scripts/verify-formal.sh` (see the [formal verification guide](#formal-verification)).
 `nix develop .#comparison` additionally supplies a Python environment with
-Beancount for authorized local black-box comparisons. This reference dependency
-is not linked to Pinto or distributed with the binary.
+Beancount for authorized local black-box comparisons. These verification and
+reference dependencies are never linked to Pinto or distributed with the binary.
 
 `server-smoke.mjs` starts the built binary on an ephemeral loopback port with its
 own invented temporary ledger. It verifies HTTP HEAD responses, SSE over a real
@@ -53,7 +55,8 @@ Documentation lives in `docs/`; `docs/toc.md` defines the site navigation.
 workflow pattern. Pull requests and pushes build single-page and multi-page
 HTML and upload a `pinto-documentation` artifact.
 
-Pages deployment requires the `PAGES_ENABLED` repository variable and an
+Pages deployment requires the `PAGES_ENABLED` repository variable (`true`),
+GitHub Pages configured with **GitHub Actions** as the build source, and an
 explicit decision to publish. Documentation and CI artifacts may contain only
 invented examples and measurements from those examples.
 

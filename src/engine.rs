@@ -377,10 +377,11 @@ impl SmallCurrencyMap {
     #[inline]
     fn get_or_insert_zero(&mut self, key: &SharedStr) -> &mut Decimal {
         let inline_len = self.len.min(4);
-        for i in 0..inline_len {
-            if self.inline[i].as_ref().is_some_and(|(k, _)| k == key) {
-                return &mut self.inline[i].as_mut().expect("some").1;
-            }
+        if let Some(pos) = self.inline[..inline_len]
+            .iter()
+            .position(|slot| slot.as_ref().is_some_and(|(k, _)| k == key))
+        {
+            return &mut self.inline[pos].as_mut().expect("some").1;
         }
         if let Some(pos) = self.overflow.iter().position(|(k, _)| k == key) {
             return &mut self.overflow[pos].1;

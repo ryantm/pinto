@@ -177,7 +177,7 @@ optimization ships until its proof gate passes in CI.
       every written byte `< 0x80`).
   - **Miri**: Zero UB across all edge-case unit and Bolero tests.
   - **Lean 4 (`bv_decide`)**: Theorem proving 28-digit half-even `divide_inline`
-    refines exact rational rounding $\text{round}_{28,\text{even}}(a / b)$.
+    refines exact rational 28-significant-digit half-even rounding `round_28_even(a / b)`.
 
 ### OPT-2: Dense integer IDs (`AcctId`, `CurId`, `FileId`), flat `PostingPool` arena, and `PostingExtras`
 
@@ -237,7 +237,7 @@ optimization ships until its proof gate passes in CI.
   rollback on partial failure.
 - **Formal proof gate**:
   - **Kani** (using `-Zfunction-contracts` and `stub_verified`): For all symbolic
-    uncosted transactions up to $N = 6$ postings across up to $C = 3$
+    uncosted transactions up to `N = 6` postings across up to `C = 3`
     currencies (with arbitrary amounts, optional prices, optional single unknown
     posting, and arbitrary valid `Settings`), prove:
     ```rust
@@ -366,7 +366,7 @@ properties:
 
 | ID | Property | Primary layers |
 | --- | --- | --- |
-| **INV-1** | **Double-Entry Conservation**: For every currency without cross-currency conversion or tolerance rounding, $\sum_a \text{balance}(a, c) = 0$ and $\text{Assets} + \text{Liabilities} + \text{Equity} + \text{Income} + \text{Expenses} = 0$. | TLA+, Lean 4, Property tests |
+| **INV-1** | **Double-Entry Conservation**: For every currency without cross-currency conversion or tolerance rounding, `Σ_a balance(a, c) = 0` and `Assets + Liabilities + Equity + Income + Expenses = 0`. | TLA+, Lean 4, Property tests |
 | **INV-2** | **Position–Balance Consistency**: `Snapshot.balances[a][c]` equals the exact decimal sum of `Position.units` for `(a, c)` in `Snapshot.positions`. | Verus, TLA+, Lean 4 |
 | **INV-3** | **No Zero Lots**: No `Position` in engine or report inventory has `units == 0`. | Verus, TLA+, Kani |
 | **INV-4** | **Strict Lot Sign Discipline**: Under non-`NONE` booking, no account holds opposite-sign costed lots of the same currency, and no costed acquisition succeeds against an opposite-sign uncosted position. | Verus, TLA+ |
@@ -482,9 +482,9 @@ To keep developer feedback fast while maintaining strong guarantees:
 ## 8. Implemented verification results & synthetic scale benchmarks
 
 All four phases of the core verification and verification-guided optimization
-plan are implemented and reproducible via [`scripts/verify-formal.sh`](../scripts/verify-formal.sh),
-[`flake.nix`](../flake.nix) (`nix develop .#verification`), and
-[`scripts/synth-bench.py`](../scripts/synth-bench.py).
+plan are implemented and reproducible via [`scripts/verify-formal.sh`](https://github.com/ryantm/pinto/blob/main/scripts/verify-formal.sh),
+[`flake.nix`](https://github.com/ryantm/pinto/blob/main/flake.nix) (`nix develop .#verification`), and
+[`scripts/synth-bench.py`](https://github.com/ryantm/pinto/blob/main/scripts/synth-bench.py).
 
 ### Formal verification artifacts & checked guarantees
 

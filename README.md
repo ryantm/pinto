@@ -42,18 +42,21 @@ GitHub Pages deployment is controlled by the `PAGES_ENABLED` repository variable
 - [Financial reports and valuation rules](docs/reports.md)
 - [Agent and HTTP reference](docs/interfaces.md)
 - [Architecture](docs/architecture.md)
+- [Formal verification](docs/formal-verification.md)
 - [Conformance and benchmarks](docs/benchmarks.md)
 - [Development and publishing](docs/development.md)
 - [Task tracker](todo.md)
 - [Agent rules](AGENTS.md)
 
-Rust 1.98+ is required. For Nix development, use `nix develop`; for authorized local comparison with
-Beancount, use `nix develop .#comparison`. Private ledgers stay outside this
-repository. `scripts/compare.py` emits only aggregate comparisons and timing
-statistics and disables Beancount's cache.
+Rust 1.98+ is required. For Nix development, use `nix develop`; for Lean 4 /
+TLA+ formal verification tools, use `nix develop .#verification` and
+`./scripts/verify-formal.sh`; for authorized local comparison with Beancount,
+use `nix develop .#comparison`. Private ledgers stay outside this repository.
+`scripts/compare.py` emits only aggregate comparisons and timing statistics and
+disables Beancount's cache.
 
 ```sh
 cargo fmt --all --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
+cargo clippy --workspace --locked --all-targets -- -D warnings
+cargo test --workspace --locked
 ```

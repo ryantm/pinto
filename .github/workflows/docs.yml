@@ -13,17 +13,21 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: docs
         uses: ryantm/mmdoc-action@v1
         with:
           project-name: Pinto
           src: docs
-      - uses: actions/upload-artifact@v4
+      - name: Include site favicon
+        run: |
+          cp src/ui/favicon.svg "${{ steps.docs.outputs.path }}/multi/favicon.svg"
+          cp src/ui/favicon.svg "${{ steps.docs.outputs.path }}/single/favicon.svg"
+      - uses: actions/upload-artifact@v6
         with:
           name: pinto-documentation
           path: ${{ steps.docs.outputs.path }}
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         if: github.ref == 'refs/heads/main' && vars.PAGES_ENABLED == 'true'
         with:
           path: ${{ steps.docs.outputs.path }}/multi
@@ -38,6 +42,6 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/configure-pages@v5
+      - uses: actions/configure-pages@v6
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
